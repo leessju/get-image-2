@@ -39,10 +39,7 @@ classifiers = [
   "Programming Language :: Python :: 3.12",
   "Topic :: Multimedia :: Graphics",
 ]
-dependencies = [
-  "openai>=1.55",
-  "python-dotenv>=1.0",
-]
+dependencies = []
 
 [project.urls]
 Homepage = "https://github.com/wuyoscar/gpt_image_2_skill"

@@ -1,8 +1,8 @@
 ---
 name: gpt-image
 description: "Use this skill whenever a user asks to generate, create, draw, render, or edit images with GPT Image 2 / gpt-image-2, text-to-image, reference-image editing, inpainting, posters, typography, Chinese text, UI mockups, diagrams, or gallery prompts. Analyze the user's prompt, search the bundled Reference Gallery/craft files for matching design patterns, confer on direction when useful, then call the packaged `gpt-image` CLI or bundled `scripts/generate.py`. Do not write new image-generation code unless explicitly asked to modify this repo."
-compatibility: "Requires Python 3.11+ and either `gpt-image`, `uv`, or `uvx`. CLI/API calls read `OPENAI_API_KEY` and may incur OpenAI API charges."
-metadata: {"openclaw":{"requires":{"anyBins":["gpt-image","uv","uvx"]},"primaryEnv":"OPENAI_API_KEY","homepage":"https://github.com/wuyoscar/gpt_image_2_skill"}}
+compatibility: "Requires Python 3.11+, Codex CLI login, and either `gpt-image`, `uv`, or `uvx`. Image calls run through `codex exec --json --enable image_generation --cd <workdir> --model <model>`."
+metadata: {"openclaw":{"requires":{"anyBins":["codex","gpt-image","uv","uvx"]},"primaryEnv":"GPT_IMAGE_CODEX_MODEL","homepage":"https://github.com/wuyoscar/gpt_image_2_skill"}}
 ---
 
 # gpt-image
@@ -39,12 +39,14 @@ uvx --from git+https://github.com/wuyoscar/gpt_image_2_skill gpt-image -p "PROMP
 
 `scripts/generate.py` is a launcher: repo-local `src/gpt_image_cli` → installed `gpt-image` → PATH `gpt-image` → transient `uvx`/`uv` fallback.
 
-## Key and cost rules
+## Codex execution rules
 
-- CLI reads `OPENAI_API_KEY` from process env, then `.env`, then `~/.env` without overriding existing env; successful API calls may bill the user’s OpenAI account.
-- If host/runtime has native platform-managed image generation and the user wants that path, use the host tool instead of this CLI.
-- If `OPENAI_API_KEY` is unset, report missing key or use host-native generation when requested; do not write secrets.
-- If user wants to avoid local-key use, respect `unset OPENAI_API_KEY`; if a key exists in `.env`/`~/.env`, tell them to remove/rename it for the session rather than working around it.
+- CLI delegates image work to `codex exec --json --enable image_generation --cd <workdir> --model <model>` and relies on the user's existing Codex login/subscription/session flow.
+- `--model` selects the Codex model for the delegated run. Set `GPT_IMAGE_CODEX_MODEL` to change the default.
+- The CLI parses Codex JSONL/stdout/exit code, finds generated files under `~/.codex/generated_images/<thread_id>/`, copies them to the requested output path(s), and verifies the files exist.
+- By default the delegated run uses `--sandbox workspace-write`. Use `--dangerously-bypass-approvals-and-sandbox` only when the local Codex policy blocks an otherwise trusted image job.
+- Use `--codex-timeout` to cap long delegated runs. Default is 300 seconds.
+- Do not create, read, or ask for OpenAI API key files for this skill.
 - Never print secret values.
 
 ## Flags
@@ -55,7 +57,7 @@ uvx --from git+https://github.com/wuyoscar/gpt_image_2_skill gpt-image -p "PROMP
 | `-f, --file` | path | Output path; auto-named if omitted |
 | `-i, --image` | repeatable path | Use edits endpoint; supports multiple references |
 | `-m, --mask` | PNG path | Inpaint with alpha mask; requires `-i` |
-| `--model` | default `gpt-image-2` | Image model |
+| `--model` | default from `GPT_IMAGE_CODEX_MODEL` or `gpt-5.4-mini` | Codex model for the delegated run |
 | `--size` | `1k`, `2k`, `4k`, `portrait`, `landscape`, `square`, `wide`, `tall`, or literal | Canvas size |
 | `--quality` | `low`, `medium`, `high`, `auto` | Cost/quality dial |
 | `-n, --n` | integer | Number of images |
@@ -64,6 +66,10 @@ uvx --from git+https://github.com/wuyoscar/gpt_image_2_skill gpt-image -p "PROMP
 | `--format` | `png`, `jpeg`, `webp` | Output encoding |
 | `--compression` | `0-100` | JPEG/WebP compression |
 | `--user` | string | Optional end-user identifier |
+| `--dangerously-bypass-approvals-and-sandbox` | boolean | Forward Codex's dangerous bypass flag for trusted local runs only |
+| `--codex-timeout` | seconds | Timeout for the delegated Codex run |
+| `--log-file` | path | JSONL timing diagnostics path |
+| `--no-log` | boolean | Disable timing diagnostics |
 
 Quality policy:
 - `low`: cheap drafts, broad exploration, many variants.
@@ -78,15 +84,15 @@ Size policy:
 - widescreen hero: `4k`
 - vertical story/banner: `tall`
 
-## Endpoint routing
+## Delegation routing
 
-| Mode | Trigger | Endpoint |
+| Mode | Trigger | Delegated Codex inputs |
 |---|---|---|
-| Text-to-image | no `-i` | `/v1/images/generations` |
-| Reference edit | one or more `-i` | `/v1/images/edits` |
-| Inpaint | `-i` + `-m` | `/v1/images/edits` with mask |
+| Text-to-image | no `-i` | prompt + requested output path(s) |
+| Reference edit | one or more `-i` | prompt + attached reference image(s) |
+| Inpaint | `-i` + `-m` | prompt + attached reference and mask image(s) |
 
-Surface API errors verbatim enough for debugging; exit codes: `0` success, `1` API/refusal, `2` bad args/missing key.
+Surface Codex CLI errors verbatim enough for debugging; exit codes: `0` success, `1` generation/refusal/missing output, `2` bad args/missing Codex CLI.
 
 ## Reference loading
 

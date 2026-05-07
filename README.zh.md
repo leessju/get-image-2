@@ -57,12 +57,12 @@
 
 ## 📥 安装
 
-安装前先检查 Skill 或 CLI 是否已经可用。不要盲目重复安装、覆盖已有 skill 文件夹，或创建 / 替换 API Key 文件。优先使用你的运行时自带的 skill list/status 命令；全局 / 共享安装必须是用户明确选择，而不是自动 setup 的默认动作。
+安装前先检查 Skill 或 CLI 是否已经可用。不要盲目重复安装或覆盖已有 skill 文件夹。优先使用你的运行时自带的 skill list/status 命令；全局 / 共享安装必须是用户明确选择，而不是自动 setup 的默认动作。
 
 ```bash
+command -v codex || true
 command -v gpt-image || true
 command -v uv >/dev/null && uv tool list | grep -E '^gpt-image-cli([[:space:]]|$)' || true
-test -n "${OPENAI_API_KEY:-}" && echo "OPENAI_API_KEY is already set (value hidden)"
 ```
 
 <details>
@@ -179,9 +179,9 @@ uv tool upgrade gpt-image-cli
 
 </details>
 
-按 process env、`.env`、`~/.env` 的顺序读取 `OPENAI_API_KEY`，且不会覆盖已经设置好的环境变量。
+图片生成 / 编辑通过 `codex exec --json --enable image_generation --cd <workdir> --model <model>` 执行，因此复用现有 Codex CLI 登录、订阅和会话流程，而不是读取本地 OpenAI API Key。
 
-> **Agent 与 API Key 提醒。** 本仓库提供 Prompt Gallery 和本地 `gpt-image` CLI。CLI 会使用你自己的 OpenAI API Key，因此成功调用图片接口可能产生 OpenAI API 费用。有些 Agent 宿主也自带平台托管的图片生成功能；如果你不想走本地 Key，就使用宿主自带的生图能力。如果 Key 只在 shell 环境变量里，想临时避免误用本地 API Key，可以在调用 CLI/Skill 前运行 `unset OPENAI_API_KEY`；如果你把 Key 写在 `.env` 或 `~/.env`，也需要在本次会话中移除或临时改名。
+> **Agent 与 Codex 提醒。** 本仓库提供 Prompt Gallery 和本地 `gpt-image` CLI。CLI 会把实际生成 / 编辑委托给 Codex CLI，然后把 `~/.codex/generated_images/<thread_id>/` 下的生成文件复制到请求的输出路径。调用 CLI/Skill 前，请确认 `codex` 已安装并已登录。
 
 ---
 
@@ -198,7 +198,7 @@ uv tool upgrade gpt-image-cli
 gpt-image -p "晚上10点的逼真便利店" --size 1k --quality high -f store.png
 ```
 
-底层实现：`POST /v1/images/generations`，使用 `model=gpt-image-2`。
+底层实现：委托给 `codex exec --json --enable image_generation --cd <workdir> --model <model>`。
 
 ### 文字 + 参考图像 → 图像（编辑）
 
@@ -216,7 +216,7 @@ gpt-image -p "将天空替换为极光" \
   -i photo.jpg -m sky_mask.png -f aurora.png
 ```
 
-底层实现：`POST /v1/images/edits`（多部分表单），这是 OpenAI Cookbook 中的官方接口。`gpt-image-2` 支持 `image`、`mask`、`prompt`、`size`、`quality`、`background`、`output_format` 和 `n`。支持多个 `-i` 输入以进行多参考图像编辑。
+底层实现：委托给 `codex exec --json --enable image_generation`，并把 `-i` / `-m` 图片作为 Codex 初始图片附件传入。支持多个 `-i` 输入以进行多参考图像编辑。
 
 ### 参数（完整）
 
@@ -227,16 +227,20 @@ gpt-image -p "将天空替换为极光" \
 |---|---|---|---|---|
 | `-p, --prompt` | 字符串 | — 必需 | 两者 | 完整的提示文本。 |
 | `-f, --file` | 路径 | `./fig/YYYY-MM-DD-HH-MM-SS-<slug>.png` | 两者 | 明确输出路径。 |
-| `-i, --image` | 路径（可重复） | — | 编辑 | 存在时走 `/v1/images/edits` 路由。 |
+| `-i, --image` | 路径（可重复） | — | 编辑 | 存在时作为 Codex 图片附件传入。 |
 | `-m, --mask` | 路径（PNG，带alpha通道） | — | 编辑 | 不透明 = 保留，透明 = 重新生成。需要 `-i`。 |
-| `--input-fidelity` | `low` · `high` | — | 编辑 | 在 `gpt-image-1`/`1.5` 支持；`gpt-image-2` 会拒绝这个参数，所以 CLI 会在本地直接丢弃它。 |
+| `--input-fidelity` | `low` · `high` | — | 编辑 | 传入委托给 Codex 的任务说明。 |
 | `--size` | `1k` · `2k` · `4k` · `portrait` · `landscape` · `square` · `wide` · `tall` · 字面量如 `1024x1024` 等 | `1024x1024` | 两者 | 字面量必须为16像素倍数，最大边3840，比例限制3:1，像素总数介于655k–8.3M之间。 |
 | `--quality` | `auto` · `low` · `medium` · `high` | `high` | 两者 | 这是一个实用预算调节：`low` 用于便宜的草稿/大规模生成，`medium` 用于正常探索，`high` 用于最终以文本为主或面向发布的资源。 |
 | `-n, --n` | 整数 | 1 | 两者 | 批量生成。`n>1` 时文件名后缀依次为 `_0`、`_1`、… |
-| `--background` | `auto` · `opaque` | API 默认 | 生成 | `opaque` 禁用透明度。 |
-| `--moderation` | `auto` · `low` | `low` | 生成 | 这里默认用 `low`，更适合广泛探索提示词；如果你想回到更严格的 API 侧默认行为，就手动切到 `auto`。 |
+| `--background` | `auto` · `opaque` | 生成器默认 | 生成 | `opaque` 禁用透明度。 |
+| `--moderation` | `auto` · `low` | `low` | 生成 | 传入委托给 Codex 的任务说明。 |
 | `--format` | `png` · `jpeg` · `webp` | `png` | 两者 | 响应编码格式。 |
-| `--compression` | 0–100 | — | 两者 | 仅适用于 JPEG/WebP。 |
+| `--compression` | 0-100 | — | 两者 | 仅适用于 JPEG/WebP。 |
+| `--dangerously-bypass-approvals-and-sandbox` | 标志 | 关闭 | 两者 | 转发 Codex 的危险绕过标志。仅在本地 Codex 策略阻止可信运行时使用。 |
+| `--codex-timeout` | 秒 | 300 | 两者 | 委托 Codex 运行的最长等待时间。 |
+| `--log-file` | 路径 | `~/.codex/gpt-image-cli/logs/...jsonl` | 两者 | JSONL 计时诊断，记录启动、Codex 事件、图片检测和复制。 |
+| `--no-log` | 标志 | 关闭 | 两者 | 禁用计时诊断。 |
 
 </details>
 
@@ -250,30 +254,25 @@ gpt-image -p "将天空替换为极光" \
 
 如果你要生成数十个候选项，先从 `low` 开始，仅对决选的最终稿使用 `high` 重新运行。
 
-### 从画廊 Prompt → CLI / SDK
+### 从画廊 Prompt → CLI / Codex
 
-下面每个条目**只给出提示词加一行元数据**（`"size"` · `"quality"` · 来源）。CLI 与 SDK 的调用永远按同样的方式装配——这里示范一次，后面的条目就不再重复这两段样板。以 `"portrait"` · `"high"` 条目为例：
+下面每个条目**只给出提示词加一行元数据**（`"size"` · `"quality"` · 来源）。CLI 调用永远按同样的方式装配——这里示范一次，后面的条目就不再重复样板。以 `"portrait"` · `"high"` 条目为例：
 
 ```bash
 # CLI
 gpt-image -p "<条目中的提示词>" --size portrait --quality high -f out.png
 ```
 
-```python
-# OpenAI SDK —— size 传字面像素值；CLI 的 portrait 简写对应 1024x1536
-from openai import OpenAI
-client = OpenAI()
-result = client.images.generate(
-    model="gpt-image-2",
-    prompt="<条目中的提示词>",
-    size="1024x1536",
-    quality="high",
-)
+```bash
+# 底层调用
+codex exec --json --cd "$(pwd)" --model "${GPT_IMAGE_CODEX_MODEL:-gpt-5.4-mini}" \
+  --enable image_generation \
+  "Generate the requested image and save it to out.png"
 ```
 
-遇到需要参考图的编辑任务，在 CLI 上追加 `-i ref.png`（可重复）以及可选的 `-m mask.png`，或把 SDK 调用换成 `client.images.edit(...)` 并传 `image=[open(p, "rb") for p in refs]`。其余参数与 generate 完全一致。
+遇到需要参考图的编辑任务，在 CLI 上追加 `-i ref.png`（可重复）以及可选的 `-m mask.png`。包装器会把这些参考图附加到委托的 Codex 运行中。其余参数与 generate 完全一致。
 
-退出代码：`0` 成功 · `1` API/拒绝错误（完整响应体打印到 stderr） · `2` 参数错误或缺失 `OPENAI_API_KEY`。
+退出代码：`0` 成功 · `1` 生成 / 拒绝 / 输出缺失错误 · `2` 参数错误或缺失 Codex CLI。
 
 </details>
 

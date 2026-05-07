@@ -31,6 +31,11 @@ def _import_local_or_installed_main():
     """Return gpt_image_cli.cli.main from repo-local src or installed package."""
     script_path = Path(__file__).resolve()
 
+    # Standalone Codex skill layout: <skill>/src/gpt_image_cli/cli.py
+    skill_src = script_path.parents[1] / "src"
+    if (skill_src / "gpt_image_cli" / "cli.py").is_file():
+        sys.path.insert(0, str(skill_src))
+
     # Full plugin/repo layout: <repo>/skills/gpt-image/scripts/generate.py
     # Standalone skill installs do not have this sibling src/ tree, so guard it.
     if len(script_path.parents) > 3:

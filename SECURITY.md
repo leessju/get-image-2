@@ -19,6 +19,6 @@ When reporting, include:
 
 ## Secret handling
 
-- Never commit `OPENAI_API_KEY`, `.env`, or other credentials.
-- The CLI reads `OPENAI_API_KEY` from process env, then `.env`, then `~/.env` without overriding an already-set env var.
+- Never commit `.env` files, Codex auth/session files, or other credentials.
+- The CLI delegates generation to `codex exec --json` and relies on the user's existing Codex CLI login/session instead of reading an OpenAI API key.
 - Generated examples and issue reports should not include private prompts, private images, or API response bodies containing secrets.

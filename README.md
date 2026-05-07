@@ -57,12 +57,12 @@ Contributions are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md), [CODE_OF_C
 
 ## 📥 Install
 
-Before installing, check whether the skill or CLI is already available. Do not reinstall blindly, overwrite an existing skill folder, or create/replace API-key files. Use your runtime's own skill list/status command when available; global/shared installs should be an explicit user choice, not an automatic setup step.
+Before installing, check whether the skill or CLI is already available. Do not reinstall blindly or overwrite an existing skill folder. Use your runtime's own skill list/status command when available; global/shared installs should be an explicit user choice, not an automatic setup step.
 
 ```bash
+command -v codex || true
 command -v gpt-image || true
 command -v uv >/dev/null && uv tool list | grep -E '^gpt-image-cli([[:space:]]|$)' || true
-test -n "${OPENAI_API_KEY:-}" && echo "OPENAI_API_KEY is already set (value hidden)"
 ```
 
 <details>
@@ -179,9 +179,9 @@ uv tool upgrade gpt-image-cli
 
 </details>
 
-Reads `OPENAI_API_KEY` from process env, then `.env`, then `~/.env` without overriding an already-set env var.
+Runs image work through `codex exec --json --enable image_generation --cd <workdir> --model <model>`, so it uses your existing Codex CLI login/subscription/session flow instead of a local OpenAI API key.
 
-> **Agent + API-key note.** This repo provides a prompt gallery plus a local `gpt-image` CLI. The CLI uses your own OpenAI API key, so successful image calls may incur OpenAI API charges. Some agent hosts also provide native/platform-managed image generation; use that path instead if you do not want to route through your local key. To prevent accidental local API use when the key is only in your shell, temporarily run `unset OPENAI_API_KEY` before invoking the CLI/skill; if you store keys in `.env` or `~/.env`, remove or rename that entry for the session too.
+> **Agent + Codex note.** This repo provides a prompt gallery plus a local `gpt-image` CLI. The CLI delegates actual generation/editing to Codex CLI, then copies generated files from `~/.codex/generated_images/<thread_id>/` to the requested output path. Make sure `codex` is installed and logged in before invoking the CLI/skill.
 
 ---
 
@@ -198,7 +198,7 @@ After install, every gallery entry below can be copy-pasted as `gpt-image -p "�
 gpt-image -p "a photorealistic convenience store at 10pm" --size 1k --quality high -f store.png
 ```
 
-Under the hood: `POST /v1/images/generations` with `model=gpt-image-2`.
+Under the hood: delegates to `codex exec --json --enable image_generation --cd <workdir> --model <model>`.
 
 ### Text + reference image → image (edit)
 
@@ -207,7 +207,7 @@ Under the hood: `POST /v1/images/generations` with `model=gpt-image-2`.
 gpt-image -p "Make it a winter evening with heavy snowfall" \
   -i chess.png --quality high -f chess-winter.png
 
-# Multi-reference edit: the edits endpoint accepts multiple input images
+# Multi-reference edit
 gpt-image -p "Place the dog from image 2 next to the woman in image 1. Match the same lighting, composition, and background. Do not change anything else." \
   -i woman.png -i dog.png --size portrait --quality medium -f woman-with-dog.png
 
@@ -216,7 +216,7 @@ gpt-image -p "replace sky with aurora" \
   -i photo.jpg -m sky_mask.png -f aurora.png
 ```
 
-Under the hood: `POST /v1/images/edits` (multipart form), the official endpoint in the OpenAI cookbook. `gpt-image-2` supports `image`, `mask`, `prompt`, `size`, `quality`, `background`, `output_format`, and `n`. Multiple `-i` inputs are supported for multi-reference edits.
+Under the hood: delegates to `codex exec --json --enable image_generation` and attaches `-i` / `-m` paths as Codex initial images. Multiple `-i` inputs are supported for multi-reference edits.
 
 ### Parameters (complete)
 
@@ -227,16 +227,20 @@ Under the hood: `POST /v1/images/edits` (multipart form), the official endpoint 
 |---|---|---|---|---|
 | `-p, --prompt` | str | — required | both | Full prompt text. |
 | `-f, --file` | path | `./fig/YYYY-MM-DD-HH-MM-SS-<slug>.png` | both | Explicit output path. |
-| `-i, --image` | path (repeatable) | — | edits | Presence routes through `/v1/images/edits`. |
+| `-i, --image` | path (repeatable) | — | edits | Attached to the delegated Codex run. |
 | `-m, --mask` | path (PNG, alpha) | — | edits | Opaque = preserved, transparent = regenerated. Requires `-i`. |
-| `--input-fidelity` | `low` · `high` | — | edits | Supported on `gpt-image-1`/`1.5`. `gpt-image-2` rejects this parameter, so the CLI drops it locally. |
+| `--input-fidelity` | `low` · `high` | — | edits | Included in the delegated Codex task brief. |
 | `--size` | `1k` · `2k` · `4k` · `portrait` · `landscape` · `square` · `wide` · `tall` · literal `1024x1024` etc. | `1024x1024` | both | Literals must be 16-px multiples, max edge 3840, 3:1 cap, 655k–8.3M total pixels. |
 | `--quality` | `auto` · `low` · `medium` · `high` | `high` | both | This is the practical budget dial: `low` for cheap drafts / large sweeps, `medium` for normal exploration, `high` for final text-heavy or shipping-facing assets. |
 | `-n, --n` | int | 1 | both | Batch generation. `n>1` suffixes filenames `_0`, `_1`, … |
-| `--background` | `auto` · `opaque` | API default | generations | `opaque` disables transparency. |
-| `--moderation` | `auto` · `low` | `low` | generations | `low` is the default here for broader prompt exploration; switch to `auto` if you want the stricter API-side default. |
+| `--background` | `auto` · `opaque` | generator default | generations | `opaque` disables transparency. |
+| `--moderation` | `auto` · `low` | `low` | generations | Included in the delegated Codex task brief. |
 | `--format` | `png` · `jpeg` · `webp` | `png` | both | Response encoding. |
-| `--compression` | 0–100 | — | both | JPEG/WebP only. |
+| `--compression` | 0-100 | - | both | JPEG/WebP only. |
+| `--dangerously-bypass-approvals-and-sandbox` | flag | off | both | Forwards Codex's dangerous bypass flag. Leave off unless local Codex policy blocks a trusted run. |
+| `--codex-timeout` | seconds | 300 | both | Maximum wait for the delegated Codex run. |
+| `--log-file` | path | `~/.codex/gpt-image-cli/logs/...jsonl` | both | JSONL timing diagnostics for startup, Codex events, image detection, and copy. |
+| `--no-log` | flag | off | both | Disable timing diagnostics. |
 
 </details>
 
@@ -250,30 +254,25 @@ There is no separate `budget` flag here — use `--quality` as the budget knob.
 
 If you are generating dozens of candidates, start at `low` and only rerun finalists at `high`.
 
-### From gallery prompt → CLI / SDK
+### From gallery prompt → CLI / Codex
 
-Every entry below ships **just the prompt plus a metadata line** (`"size"` · `"quality"` · source). Assemble the CLI / SDK call the same way every time — worked once here so per-entry code blocks can stay out of your way. Example for a `"portrait"` · `"high"` entry:
+Every entry below ships **just the prompt plus a metadata line** (`"size"` · `"quality"` · source). Assemble the CLI call the same way every time — worked once here so per-entry code blocks can stay out of your way. Example for a `"portrait"` · `"high"` entry:
 
 ```bash
 # CLI
 gpt-image -p "<PROMPT FROM ENTRY>" --size portrait --quality high -f out.png
 ```
 
-```python
-# OpenAI SDK — `size` is the literal pixels; the CLI shortcut maps to `1024x1536` for portrait
-from openai import OpenAI
-client = OpenAI()
-result = client.images.generate(
-    model="gpt-image-2",
-    prompt="<PROMPT FROM ENTRY>",
-    size="1024x1536",
-    quality="high",
-)
+```bash
+# Under the hood
+codex exec --json --cd "$(pwd)" --model "${GPT_IMAGE_CODEX_MODEL:-gpt-5.4-mini}" \
+  --enable image_generation \
+  "Generate the requested image and save it to out.png"
 ```
 
-For reference-based edits, add `-i ref.png` (repeatable) and optionally `-m mask.png` on the CLI, or call `client.images.edit(...)` with `image=[open(p, "rb") for p in refs]`. Everything else stays identical to the generate path.
+For reference-based edits, add `-i ref.png` (repeatable) and optionally `-m mask.png` on the CLI. The wrapper attaches those references to the delegated Codex run. Everything else stays identical to the generate path.
 
-Exit codes: `0` success · `1` API/refusal error (full response body echoed to stderr) · `2` bad args or missing `OPENAI_API_KEY`.
+Exit codes: `0` success · `1` generation/refusal/missing-output error · `2` bad args or missing Codex CLI.
 
 </details>
 
